@@ -1,5 +1,5 @@
 import { GoogleGenAI } from "@google/genai";
-import { ScriptData } from "../types";
+import { ScriptData, ChatMessage } from "../types";
 
 const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
@@ -78,5 +78,42 @@ export async function generateScript(query: string): Promise<{ data: ScriptData;
   } catch (error) {
     console.error("Gemini API Error:", error);
     throw error;
+  }
+}
+
+export async function sendRefinementMessage(
+  scriptContext: ScriptData,
+  history: ChatMessage[],
+  newMessage: string
+): Promise<string> {
+  try {
+    const chat = ai.chats.create({
+      model: "gemini-2.5-flash",
+      config: {
+        systemInstruction: `
+        Você é um assistente de edição de roteiros.
+        O usuário tem um roteiro gerado (JSON) e quer fazer alterações, tirar dúvidas ou pedir sugestões.
+        
+        CONTEXTO DO ROTEIRO ATUAL (Use isso como base para suas respostas):
+        ${JSON.stringify(scriptContext)}
+        
+        Sua tarefa:
+        1. Entender a solicitação do usuário (ex: "Mude a intro", "Traduza", "Me dê mais tags").
+        2. Responder de forma direta e útil.
+        3. SE o usuário pedir um novo texto, forneça APENAS o texto solicitado, pronto para copiar.
+        4. Mantenha o tom profissional e prestativo.
+        `
+      },
+      history: history.map(msg => ({
+        role: msg.role,
+        parts: [{ text: msg.text }]
+      }))
+    });
+
+    const result = await chat.sendMessage({ message: newMessage });
+    return result.text;
+  } catch (error) {
+    console.error("Chat Error:", error);
+    throw new Error("Não foi possível processar sua mensagem.");
   }
 }

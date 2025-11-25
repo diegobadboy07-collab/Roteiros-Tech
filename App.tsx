@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { generateScript } from './services/geminiService';
-import { GeneratedContent, ScriptData } from './types';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { generateScript, sendRefinementMessage } from './services/geminiService';
+import { GeneratedContent, ScriptData, ChatMessage } from './types';
 import { 
   CopyIcon, 
   CheckIcon, 
@@ -10,7 +10,11 @@ import {
   FileTextIcon, 
   ZapIcon,
   LoaderIcon,
-  LinkIcon
+  LinkIcon,
+  MessageSquareIcon,
+  SendIcon,
+  BotIcon,
+  UserIcon
 } from './components/Icons';
 
 // --- Helper Components ---
@@ -59,7 +63,7 @@ const SourceLink: React.FC<{ title?: string; uri?: string }> = ({ title, uri }) 
     href={uri} 
     target="_blank" 
     rel="noopener noreferrer" 
-    className="flex items-center gap-2 text-xs text-tech-400 hover:text-tech-200 transition-colors bg-dark-bg px-2 py-1 rounded border border-dark-border truncate max-w-full"
+    className="flex items-center gap-2 text-xs text-tech-400 hover:text-tech-200 transition-colors bg-dark-bg px-3 py-2 rounded border border-dark-border truncate w-full hover:border-tech-600"
   >
     <LinkIcon className="w-3 h-3 flex-shrink-0" />
     <span className="truncate">{title || uri}</span>
@@ -76,6 +80,12 @@ function App() {
   const [history, setHistory] = useState<GeneratedContent[]>([]);
   const [showHistory, setShowHistory] = useState(false);
   const [activeTab, setActiveTab] = useState<'long' | 'short' | 'meta'>('long');
+
+  // Chat States
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatInput, setChatInput] = useState('');
+  const [isChatLoading, setIsChatLoading] = useState(false);
+  const chatContainerRef = useRef<HTMLDivElement>(null);
 
   // Load history on mount
   useEffect(() => {
@@ -94,6 +104,13 @@ function App() {
     localStorage.setItem('script_history', JSON.stringify(history));
   }, [history]);
 
+  // Scroll chat to bottom
+  useEffect(() => {
+    if (chatContainerRef.current) {
+      chatContainerRef.current.scrollTop = chatContainerRef.current.scrollHeight;
+    }
+  }, [chatMessages, isChatLoading]);
+
   const handleGenerate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!input.trim()) return;
@@ -101,7 +118,8 @@ function App() {
     setIsLoading(true);
     setError(null);
     setCurrentContent(null);
-    setActiveTab('long'); // Reset tab
+    setChatMessages([]); // Reset chat for new content
+    setActiveTab('long'); 
 
     try {
       const { data, sources } = await generateScript(input);
@@ -122,10 +140,32 @@ function App() {
     }
   };
 
+  const handleChatSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!chatInput.trim() || !currentContent) return;
+
+    const userMsg: ChatMessage = { role: 'user', text: chatInput };
+    setChatMessages(prev => [...prev, userMsg]);
+    setChatInput('');
+    setIsChatLoading(true);
+
+    try {
+      const responseText = await sendRefinementMessage(currentContent, chatMessages, userMsg.text);
+      const botMsg: ChatMessage = { role: 'model', text: responseText };
+      setChatMessages(prev => [...prev, botMsg]);
+    } catch (err) {
+      const errorMsg: ChatMessage = { role: 'model', text: "Desculpe, tive um problema ao processar sua solicitação. Tente novamente." };
+      setChatMessages(prev => [...prev, errorMsg]);
+    } finally {
+      setIsChatLoading(false);
+    }
+  };
+
   const loadFromHistory = (item: GeneratedContent) => {
     setCurrentContent(item);
     setShowHistory(false);
     setActiveTab('long');
+    setChatMessages([]); // Clear chat when loading history item
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -229,88 +269,169 @@ function App() {
                 <YoutubeIcon className="w-5 h-5" />
                 <span className="font-medium">SEO & Títulos</span>
               </button>
-              
-              {/* Sources Section */}
-               {currentContent.sources && currentContent.sources.length > 0 && (
-                <div className="mt-8 p-4 bg-dark-surface rounded-lg border border-dark-border">
-                  <h4 className="text-xs font-bold text-gray-500 uppercase tracking-wider mb-3">Fontes da Pesquisa</h4>
-                  <div className="flex flex-col gap-2">
-                    {currentContent.sources.map((source, idx) => (
-                      <SourceLink key={idx} title={source.title} uri={source.uri} />
-                    ))}
-                  </div>
-                </div>
-              )}
             </div>
 
             {/* Content Display */}
-            <div className="lg:col-span-9 space-y-6">
+            <div className="lg:col-span-9 space-y-8">
               
-              {/* Long Script */}
-              {activeTab === 'long' && (
-                <div className="bg-dark-surface border border-dark-border rounded-xl p-6 md:p-8 shadow-xl">
-                  <SectionHeader 
-                    title="Roteiro Principal (7 Min)" 
-                    icon={FileTextIcon} 
-                    textToCopy={currentContent.longScript} 
-                  />
-                  <div className="prose prose-invert prose-headings:text-tech-200 prose-p:text-gray-300 prose-strong:text-tech-400 max-w-none whitespace-pre-line leading-relaxed">
-                    {currentContent.longScript}
+              {/* Main Content Area */}
+              <div>
+                {activeTab === 'long' && (
+                  <div className="bg-dark-surface border border-dark-border rounded-xl p-6 md:p-8 shadow-xl">
+                    <SectionHeader 
+                      title="Roteiro Principal (7 Min)" 
+                      icon={FileTextIcon} 
+                      textToCopy={currentContent.longScript} 
+                    />
+                    <div className="prose prose-invert prose-headings:text-tech-200 prose-p:text-gray-300 prose-strong:text-tech-400 max-w-none whitespace-pre-line leading-relaxed">
+                      {currentContent.longScript}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* Short Script */}
-              {activeTab === 'short' && (
-                <div className="bg-dark-surface border border-dark-border rounded-xl p-6 md:p-8 shadow-xl">
-                  <SectionHeader 
-                    title="Roteiro Shorts / TikTok" 
-                    icon={ZapIcon} 
-                    textToCopy={currentContent.shortScript} 
-                  />
-                   <div className="bg-black/30 p-4 rounded-lg border-l-4 border-purple-500 mb-6">
-                      <p className="text-sm text-gray-400 italic">Dica: Fale rápido, faça cortes dinâmicos e coloque legendas grandes.</p>
-                   </div>
-                  <div className="prose prose-invert prose-p:text-gray-300 prose-strong:text-purple-400 max-w-none whitespace-pre-line leading-relaxed">
-                    {currentContent.shortScript}
+                {activeTab === 'short' && (
+                  <div className="bg-dark-surface border border-dark-border rounded-xl p-6 md:p-8 shadow-xl">
+                    <SectionHeader 
+                      title="Roteiro Shorts / TikTok" 
+                      icon={ZapIcon} 
+                      textToCopy={currentContent.shortScript} 
+                    />
+                     <div className="bg-black/30 p-4 rounded-lg border-l-4 border-purple-500 mb-6">
+                        <p className="text-sm text-gray-400 italic">Dica: Fale rápido, faça cortes dinâmicos e coloque legendas grandes.</p>
+                     </div>
+                    <div className="prose prose-invert prose-p:text-gray-300 prose-strong:text-purple-400 max-w-none whitespace-pre-line leading-relaxed">
+                      {currentContent.shortScript}
+                    </div>
                   </div>
-                </div>
-              )}
+                )}
 
-              {/* Metadata */}
-              {activeTab === 'meta' && (
-                <div className="space-y-6">
-                  {/* Titles */}
-                  <div className="bg-dark-surface border border-dark-border rounded-xl p-6 shadow-xl">
-                    <SectionHeader title="10 Sugestões de Títulos Virais" icon={YoutubeIcon} />
-                    <div className="grid gap-3">
-                      {currentContent.titles.map((title, idx) => (
-                        <div key={idx} className="group flex items-center justify-between bg-dark-bg p-3 rounded-lg border border-dark-border hover:border-tech-600 transition-colors">
-                          <span className="text-gray-200 font-medium">{title}</span>
-                          <CopyButton text={title} className="opacity-0 group-hover:opacity-100 focus:opacity-100" />
+                {activeTab === 'meta' && (
+                  <div className="space-y-6">
+                    {/* Titles */}
+                    <div className="bg-dark-surface border border-dark-border rounded-xl p-6 shadow-xl">
+                      <SectionHeader title="10 Sugestões de Títulos Virais" icon={YoutubeIcon} />
+                      <div className="grid gap-3">
+                        {currentContent.titles.map((title, idx) => (
+                          <div key={idx} className="group flex items-center justify-between bg-dark-bg p-3 rounded-lg border border-dark-border hover:border-tech-600 transition-colors">
+                            <span className="text-gray-200 font-medium">{title}</span>
+                            <CopyButton text={title} className="opacity-0 group-hover:opacity-100 focus:opacity-100" />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Description */}
+                    <div className="bg-dark-surface border border-dark-border rounded-xl p-6 shadow-xl">
+                      <SectionHeader title="Descrição SEO" icon={FileTextIcon} textToCopy={currentContent.description} />
+                      <div className="bg-dark-bg p-4 rounded-lg border border-dark-border text-gray-300 text-sm whitespace-pre-line">
+                        {currentContent.description}
+                      </div>
+                    </div>
+
+                    {/* Tags */}
+                    <div className="bg-dark-surface border border-dark-border rounded-xl p-6 shadow-xl">
+                      <SectionHeader title="Tags do YouTube" icon={SparklesIcon} textToCopy={currentContent.tags} />
+                      <div className="flex flex-wrap gap-2">
+                        {currentContent.tags.split(',').map((tag, idx) => (
+                          <span key={idx} className="px-3 py-1 bg-tech-900/30 border border-tech-800 text-tech-300 rounded-full text-sm">
+                            {tag.trim()}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* Chat Interface - Refinement */}
+              <div className="bg-dark-surface border border-dark-border rounded-xl overflow-hidden shadow-xl">
+                 <div className="bg-dark-bg/50 px-6 py-4 border-b border-dark-border flex items-center gap-2">
+                    <MessageSquareIcon className="w-5 h-5 text-tech-400" />
+                    <h3 className="font-semibold text-gray-200">Assistente de Refinamento</h3>
+                 </div>
+                 
+                 <div 
+                   ref={chatContainerRef}
+                   className="h-64 overflow-y-auto p-4 space-y-4 bg-dark-bg/30 scroll-smooth"
+                 >
+                    {chatMessages.length === 0 ? (
+                      <div className="h-full flex flex-col items-center justify-center text-gray-500 text-sm text-center p-4">
+                         <SparklesIcon className="w-8 h-8 mb-2 opacity-50" />
+                         <p>Quer mudar algo? Peça para a IA reescrever, traduzir ou adicionar informações ao roteiro.</p>
+                      </div>
+                    ) : (
+                      chatMessages.map((msg, idx) => (
+                        <div key={idx} className={`flex gap-3 ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                           {msg.role === 'model' && (
+                             <div className="w-8 h-8 rounded-full bg-tech-700 flex items-center justify-center flex-shrink-0">
+                               <BotIcon className="w-5 h-5 text-white" />
+                             </div>
+                           )}
+                           <div className={`max-w-[80%] rounded-2xl px-4 py-3 text-sm whitespace-pre-wrap ${
+                             msg.role === 'user' 
+                               ? 'bg-tech-600 text-white rounded-tr-none' 
+                               : 'bg-dark-bg border border-dark-border text-gray-200 rounded-tl-none'
+                           }`}>
+                             {msg.text}
+                             {msg.role === 'model' && (
+                               <div className="mt-2 pt-2 border-t border-gray-700/50 flex justify-end">
+                                 <CopyButton text={msg.text} className="text-xs py-1 px-2 !bg-transparent hover:!bg-white/10" />
+                               </div>
+                             )}
+                           </div>
+                           {msg.role === 'user' && (
+                             <div className="w-8 h-8 rounded-full bg-gray-600 flex items-center justify-center flex-shrink-0">
+                               <UserIcon className="w-5 h-5 text-white" />
+                             </div>
+                           )}
                         </div>
-                      ))}
-                    </div>
-                  </div>
+                      ))
+                    )}
+                    {isChatLoading && (
+                      <div className="flex gap-3 justify-start">
+                         <div className="w-8 h-8 rounded-full bg-tech-700 flex items-center justify-center flex-shrink-0">
+                            <BotIcon className="w-5 h-5 text-white" />
+                         </div>
+                         <div className="bg-dark-bg border border-dark-border rounded-2xl rounded-tl-none px-4 py-3 flex items-center">
+                            <div className="flex gap-1">
+                              <span className="w-2 h-2 bg-gray-400 rounded-full animate-bounce"></span>
+                              <span className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-150"></span>
+                              <span className="w-2 h-2 bg-gray-400 rounded-full animate-bounce delay-300"></span>
+                            </div>
+                         </div>
+                      </div>
+                    )}
+                 </div>
 
-                  {/* Description */}
-                  <div className="bg-dark-surface border border-dark-border rounded-xl p-6 shadow-xl">
-                    <SectionHeader title="Descrição SEO" icon={FileTextIcon} textToCopy={currentContent.description} />
-                    <div className="bg-dark-bg p-4 rounded-lg border border-dark-border text-gray-300 text-sm whitespace-pre-line">
-                      {currentContent.description}
-                    </div>
-                  </div>
+                 <form onSubmit={handleChatSubmit} className="p-4 border-t border-dark-border flex gap-2 bg-dark-surface">
+                    <input 
+                      type="text" 
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      placeholder="Ex: Reescreva o primeiro parágrafo mais engraçado..."
+                      className="flex-1 bg-dark-bg border border-dark-border rounded-lg px-4 py-2.5 text-sm text-white focus:outline-none focus:border-tech-500 placeholder-gray-500"
+                      disabled={isChatLoading}
+                    />
+                    <button 
+                      type="submit"
+                      disabled={!chatInput.trim() || isChatLoading}
+                      className="bg-tech-600 hover:bg-tech-500 text-white rounded-lg px-4 py-2 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    >
+                      <SendIcon className="w-5 h-5" />
+                    </button>
+                 </form>
+              </div>
 
-                  {/* Tags */}
-                  <div className="bg-dark-surface border border-dark-border rounded-xl p-6 shadow-xl">
-                    <SectionHeader title="Tags do YouTube" icon={SparklesIcon} textToCopy={currentContent.tags} />
-                    <div className="flex flex-wrap gap-2">
-                      {currentContent.tags.split(',').map((tag, idx) => (
-                        <span key={idx} className="px-3 py-1 bg-tech-900/30 border border-tech-800 text-tech-300 rounded-full text-sm">
-                          {tag.trim()}
-                        </span>
-                      ))}
-                    </div>
+              {/* Sources Section */}
+              {currentContent.sources && currentContent.sources.length > 0 && (
+                <div className="pt-4 border-t border-dark-border">
+                  <h4 className="text-sm font-bold text-gray-500 uppercase tracking-wider mb-4 flex items-center gap-2">
+                    <LinkIcon className="w-4 h-4" /> Fontes da Pesquisa
+                  </h4>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {currentContent.sources.map((source, idx) => (
+                      <SourceLink key={idx} title={source.title} uri={source.uri} />
+                    ))}
                   </div>
                 </div>
               )}
